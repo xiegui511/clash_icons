@@ -121,7 +121,7 @@ def load_cookies(context, raw: str) -> int:
             if name and value:
                 cookies.append({
                     "name": name, "value": value,
-                    "domain": "mambo-hachimi.biliblili.uk", "path": "/",
+                    "domain": ".biliblili.uk", "path": "/",
                 })
     if not cookies:
         return 0
@@ -135,55 +135,37 @@ def load_cookies(context, raw: str) -> int:
 
 def click_turnstile(page) -> bool:
     """点一下 Turnstile 验证框（“Verify you are human”那个勾）。
-    验证框在 iframe 里，主页面上点不到，要进 frame 里点；
-    点完它才会开始 Verifying，点完要多等一会儿才能过。
-    如果进 frame 点不到，就改点 iframe 本身的中心位置。"""
-    selectors = [
-        "iframe[src*='challenges.cloudflare.com']",
-        "iframe[src*='turnstile']",
-        "iframe[title*='Cloudflare']",
-        "iframe[title*='challenge']",
-    ]
-    for sel in selectors:
-        try:
-            frame = page.frame_locator(sel).first
-            for loc in (
-                frame.get_by_text("Verify you are human"),
-                frame.locator("input[type='checkbox']"),
-                frame.locator("label"),
-                frame.locator("div").first,
-            ):
-                try:
-                    loc.wait_for(state="visible", timeout=5000)
-                    loc.click(timeout=5000)
-                    log(f"已点 Turnstile 验证框（{sel}，进 frame 点的）。")
-                    return True
-                except Exception as e:
-                    log(f"进 frame 点验证框没点上（{sel}）：{e}")
-                    continue
-        except Exception as e:
-            log(f"找 Turnstile frame 失败（{sel}）：{e}")
-            continue
-    # 进 frame 点不到，改点 iframe 本身的中心
-    for sel in selectors:
-        try:
-            el = page.locator(sel).first
-            el.wait_for(state="visible", timeout=5000)
-            box = el.bounding_box()
-            if box:
-                page.mouse.click(
-                    box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-                )
-                log(f"已点 Turnstile 验证框（{sel}，点的 iframe 中心）。")
-                return True
-            el.click(timeout=5000)
-            log(f"已点 Turnstile 验证框（{sel}，直接点的 iframe）。")
-            return True
-        except Exception as e:
-            log(f"点 iframe 中心没点上（{sel}）：{e}")
-            continue
-    log("没找到能点的 Turnstile 验证框，继续等它自己转。")
-    return False
+    上一版进 frame 里找文字、找 checkbox 都超时了：验证框的内容在
+    shadow DOM 里，Playwright 按文字/按元素找它、按可见性等它都会超时，
+    iframe 定位器也等不到 visible。所以改成直接用 JS 量 iframe 在页面上
+    的位置，再用鼠标点勾所在的地方（验证框左端、上下居中）。
+    点完它才会开始 Verifying，点完要多等一会儿才能过。"""
+    try:
+        rect = page.evaluate(
+            """() => {
+                const f = [...document.querySelectorAll('iframe')]
+                    .find(e => (e.src || '').includes('challenges.cloudflare.com'));
+                if (!f) return null;
+                const r = f.getBoundingClientRect();
+                return {x: r.x, y: r.y, width: r.width, height: r.height};
+            }"""
+        )
+    except Exception as e:
+        log(f"用 JS 量验证框位置失败：{e}")
+        return False
+    if not rect:
+        log("页面上没找到 Turnstile 的 iframe，点不了验证框。")
+        return False
+    log(f"验证框位置：{rect}")
+    x = rect["x"] + 25
+    y = rect["y"] + rect["height"] / 2
+    try:
+        page.mouse.click(x, y)
+        log(f"已点 Turnstile 验证框（鼠标点在 {x:.0f},{y:.0f}）。")
+        return True
+    except Exception as e:
+        log(f"鼠标点验证框失败：{e}")
+        return False
 
 
 def main() -> int:
