@@ -136,7 +136,8 @@ def load_cookies(context, raw: str) -> int:
 def click_turnstile(page) -> bool:
     """点一下 Turnstile 验证框（“Verify you are human”那个勾）。
     验证框在 iframe 里，主页面上点不到，要进 frame 里点；
-    点完它才会开始 Verifying，点完要多等一会儿才能过。"""
+    点完它才会开始 Verifying，点完要多等一会儿才能过。
+    如果进 frame 点不到，就改点 iframe 本身的中心位置。"""
     selectors = [
         "iframe[src*='challenges.cloudflare.com']",
         "iframe[src*='turnstile']",
@@ -155,11 +156,31 @@ def click_turnstile(page) -> bool:
                 try:
                     loc.wait_for(state="visible", timeout=5000)
                     loc.click(timeout=5000)
-                    log(f"已点 Turnstile 验证框（{sel}）。")
+                    log(f"已点 Turnstile 验证框（{sel}，进 frame 点的）。")
                     return True
-                except Exception:
+                except Exception as e:
+                    log(f"进 frame 点验证框没点上（{sel}）：{e}")
                     continue
-        except Exception:
+        except Exception as e:
+            log(f"找 Turnstile frame 失败（{sel}）：{e}")
+            continue
+    # 进 frame 点不到，改点 iframe 本身的中心
+    for sel in selectors:
+        try:
+            el = page.locator(sel).first
+            el.wait_for(state="visible", timeout=5000)
+            box = el.bounding_box()
+            if box:
+                page.mouse.click(
+                    box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                )
+                log(f"已点 Turnstile 验证框（{sel}，点的 iframe 中心）。")
+                return True
+            el.click(timeout=5000)
+            log(f"已点 Turnstile 验证框（{sel}，直接点的 iframe）。")
+            return True
+        except Exception as e:
+            log(f"点 iframe 中心没点上（{sel}）：{e}")
             continue
     log("没找到能点的 Turnstile 验证框，继续等它自己转。")
     return False
