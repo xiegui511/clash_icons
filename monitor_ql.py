@@ -95,7 +95,12 @@ def record_switch() -> None:
 
 
 def find_chromium_executable() -> str | None:
-    """在青龙数据目录和默认缓存里都找一遍，找到就返回可执行文件路径。"""
+    """先找系统自带的 Chromium（Alpine 镜像里用 apk 装的，能跑），
+    再找 Playwright 自己下载的（glibc 编的，在 Alpine 上常缺 libglib 等库）。"""
+    for p in ("/usr/bin/chromium", "/usr/bin/chromium-browser",
+              "/usr/lib/chromium/chrome"):
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
     search_roots = [
         Path("/ql/data/playwright-browsers"),
         Path.home() / ".cache" / "ms-playwright",
@@ -132,16 +137,42 @@ def main() -> int:
         try:
             page.get_by_text("切换运营商").wait_for(timeout=20000)
         except Exception:
-            # 没进首页，可能是掉到登录页了
-            if "请输入充值号" in page.content():
+            # 没进首页，可能是掉到登录页了。先把当时页面存下来再判断，
+            # 不然只凭“请输入充值号”在不在源码里很容易误判。
+            time.sleep(5)
+            log(f"没进首页，当前地址：{page.url}")
+            try:
+                shot = BASE / "login_debug.png"
+                page.screenshot(path=str(shot))
+                log(f"已截图到 {shot}，在青龙脚本目录里能看到当时页面长什么样。")
+                text = (page.inner_text("body") or "")[:500]
+                log(f"页面可见文字：{text!r}")
+            except Exception as e:
+                log(f"截图/读文字失败：{e}")
+            if "欢迎登录" in page.content() or "请输入充值号" in page.content():
                 if not recharge_no:
                     log("跳到登录页了，但没有可用的充值号，无法登录，本次退出。")
                     return 1
-                log("跳到登录页，用环境变量里的充值号登录一次。")
-                page.get_by_placeholder("请输入充值号").fill(recharge_no)
+                log("跳到登录页，登录一次。")
+                # 占位文字定位不到就换通用输入框定位，挨个试
+                filled = False
+                for locator in (
+                    page.get_by_placeholder("请输入充值号"),
+                    page.locator("input").first,
+                ):
+                    try:
+                        locator.wait_for(state="visible", timeout=15000)
+                        locator.fill(recharge_no)
+                        filled = True
+                        break
+                    except Exception as e:
+                        log(f"一种输入框定位没找到：{e}")
+                if not filled:
+                    log("登录输入框一直没出现，本次退出。")
+                    return 1
                 page.get_by_text("登录", exact=True).click()
                 try:
-                    page.get_by_text("切换运营商").wait_for(timeout=20000)
+                    page.get_by_text("切换运营商").wait_for(timeout=30000)
                 except Exception:
                     log("登录后没进首页，本次退出。")
                     return 1
