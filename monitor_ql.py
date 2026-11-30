@@ -30,6 +30,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+# 浏览器装到青龙数据目录里，定时任务跑的时候也能找到；
+# 终端里手动装浏览器时也要用同一个路径：
+#   export PLAYWRIGHT_BROWSERS_PATH=/ql/data/playwright-browsers
+#   python3 -m playwright install chromium
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/ql/data/playwright-browsers")
+
 from playwright.sync_api import sync_playwright
 
 HOME_URL = "http://dwtu.ruijiadashop.cn/index.html#/"
@@ -88,11 +94,36 @@ def record_switch() -> None:
     STATE_FILE.write_text(str(time.time()), encoding="utf-8")
 
 
+def find_chromium_executable() -> str | None:
+    """在青龙数据目录和默认缓存里都找一遍，找到就返回可执行文件路径。"""
+    search_roots = [
+        Path("/ql/data/playwright-browsers"),
+        Path.home() / ".cache" / "ms-playwright",
+    ]
+    for root in search_roots:
+        if not root.exists():
+            continue
+        for name in ("chrome-headless-shell", "chrome", "headless_shell"):
+            hits = sorted(root.rglob(name))
+            hits = [h for h in hits if h.is_file() and os.access(h, os.X_OK)]
+            if hits:
+                return str(hits[0])
+    return None
+
+
 def main() -> int:
     recharge_no = os.environ.get("WIFI_RECHARGE_NO", DEFAULT_RECHARGE_NO).strip()
+    exe = find_chromium_executable()
+    if not exe:
+        log("没找到 Chromium 浏览器可执行文件，请先在终端跑：")
+        log("  export PLAYWRIGHT_BROWSERS_PATH=/ql/data/playwright-browsers")
+        log("  python3 -m playwright install chromium")
+        log("  ls /ql/data/playwright-browsers")
+        return 1
+    log(f"用这个浏览器：{exe}")
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
-            str(PROFILE_DIR), headless=True
+            str(PROFILE_DIR), headless=True, executable_path=exe
         )
         page = context.new_page()
         page.on("dialog", lambda d: d.accept())
