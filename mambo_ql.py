@@ -26,7 +26,13 @@ mambo-hachimi 每日签到 · 青龙版（一次跑完就退出，碰运气版�
    和 /ql/data/playwright-browsers/chromium_headless_shell-1255，
    直接就能用；如果换了环境找不到浏览器，按日志里的提示装一次。
 4. 新建定时任务，命令填：python3 mambo_ql.py，定时填 0 9 * * *
+5. Cookie 登录（可选，绕过登录页那一步）：先在手机上手动登录一次，
+   把浏览器里的 Cookie 导出来，放到青龙环境变量 MAMBO_COOKIES 里，
+   格式是 `名字=值; 名字2=值2`，或者 Cookie-Editor 导出的 JSON。
+   Cookie 不要写进脚本、不要发在聊天里。注意：Cookie 只能绕过登录，
+   点签到后还是会出验证，验证过不了照样签不成；Cookie 过期了要重新导。
 """
+import json
 import os
 import sys
 import time
@@ -82,6 +88,51 @@ def page_text(page) -> str:
         return ""
 
 
+def load_cookies(context, raw: str) -> int:
+    """把 MAMBO_COOKIES 装进浏览器，支持两种格式：
+    1) `名字=值; 名字2=值2`
+    2) Cookie-Editor 导出的 JSON 数组
+    返回装进去的条数，失败返回 0。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return 0
+    cookies = []
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            for c in data:
+                if not isinstance(c, dict) or "name" not in c or "value" not in c:
+                    continue
+                cookies.append({
+                    "name": str(c["name"]),
+                    "value": str(c["value"]),
+                    "domain": str(c.get("domain") or "mambo-hachimi.biliblili.uk"),
+                    "path": str(c.get("path") or "/"),
+                })
+    except Exception:
+        cookies = []
+    if not cookies:
+        for part in raw.split(";"):
+            part = part.strip()
+            if "=" not in part:
+                continue
+            name, value = part.split("=", 1)
+            name, value = name.strip(), value.strip()
+            if name and value:
+                cookies.append({
+                    "name": name, "value": value,
+                    "domain": "mambo-hachimi.biliblili.uk", "path": "/",
+                })
+    if not cookies:
+        return 0
+    try:
+        context.add_cookies(cookies)
+        return len(cookies)
+    except Exception as e:
+        log(f"装 Cookie 失败：{e}")
+        return 0
+
+
 def main() -> int:
     user = os.environ.get("MAMBO_USER", "人工智能").strip()
     password = os.environ.get("MAMBO_PASS", "").strip()
@@ -98,6 +149,10 @@ def main() -> int:
         )
         page = context.new_page()
         page.on("dialog", lambda d: d.accept())
+
+        n = load_cookies(context, os.environ.get("MAMBO_COOKIES", ""))
+        if n:
+            log(f"已装入 {n} 条 Cookie，先试试直接进仪表盘，不走登录页。")
 
         try:
             page.goto(DASHBOARD_URL, wait_until="domcontentloaded", timeout=60000)
@@ -138,6 +193,14 @@ def main() -> int:
                 return 1
             time.sleep(8)
             text = page_text(page)
+            # Turnstile 验证框在 iframe 里，body 文字里可能看不到它，
+            # 所以单独数一下页面里的 frame，看有没有验证框。
+            try:
+                frames = [f.url for f in page.frames]
+                log(f"页面里的 frame（共 {len(frames)} 个）：{frames}")
+            except Exception as e:
+                log(f"读 frame 失败：{e}")
+            log(f"点完登录后的页面文字（前 500 字）：{text[:500]!r}")
             if "验证失败" in text or "Turnstile" in text or "请验证您是真人" in text:
                 log("登录后弹出 Cloudflare Turnstile 验证，且验证失败，本次退出。")
                 shot(page, "mambo_turnstile.png")
