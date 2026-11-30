@@ -133,14 +133,8 @@ def load_cookies(context, raw: str) -> int:
         return 0
 
 
-def click_turnstile(page) -> bool:
-    """点一下 Turnstile 验证框（“Verify you are human”那个勾）。
-    点登录后验证框不是马上就有的，要等几秒才加载出来，上一版只在
-    点完登录 3 秒后找了一次，当时 iframe 还没出现，所以报“没找到”。
-    这次最多等 30 秒，每 2 秒找一次，找到就点。
-    验证框的内容在 shadow DOM 里，按文字/按元素找都会超时，所以直接
-    用 JS 量 iframe 在页面上的位置，再用鼠标点勾所在的地方
-    （验证框左端、上下居中）。点完它才会开始 Verifying，点完要多等一会儿。"""
+def try_click_turnstile_once(page) -> bool:
+    """只试一次：量一下验证框位置，在就点勾，不在就马上返回，不等。"""
     js = """() => {
         const f = [...document.querySelectorAll('iframe')]
             .find(e => (e.src || '').includes('challenges.cloudflare.com'));
@@ -148,23 +142,34 @@ def click_turnstile(page) -> bool:
         const r = f.getBoundingClientRect();
         return {x: r.x, y: r.y, width: r.width, height: r.height};
     }"""
+    try:
+        rect = page.evaluate(js)
+    except Exception:
+        return False
+    if not rect:
+        return False
+    x = rect["x"] + 25
+    y = rect["y"] + rect["height"] / 2
+    try:
+        page.mouse.click(x, y)
+        log(f"已点 Turnstile 验证框（鼠标点在 {x:.0f},{y:.0f}）。")
+        return True
+    except Exception as e:
+        log(f"鼠标点验证框失败：{e}")
+        return False
+
+
+def click_turnstile(page) -> bool:
+    """点一下 Turnstile 验证框（“Verify you are human”那个勾）。
+    点登录后验证框不是马上就有的，要等几秒才加载出来，所以最多等 30 秒，
+    每 2 秒找一次，找到就点。验证框的内容在 shadow DOM 里，按文字/按元素
+    找都会超时，所以直接用 JS 量 iframe 在页面上的位置，再用鼠标点勾
+    所在的地方（验证框左端、上下居中）。点完它才会开始 Verifying，
+    点完要多等一会儿。"""
     for waited in range(0, 30, 2):
-        try:
-            rect = page.evaluate(js)
-        except Exception as e:
-            log(f"用 JS 量验证框位置失败：{e}")
-            return False
-        if rect:
-            log(f"验证框位置：{rect}（等了 {waited} 秒才出现）")
-            x = rect["x"] + 25
-            y = rect["y"] + rect["height"] / 2
-            try:
-                page.mouse.click(x, y)
-                log(f"已点 Turnstile 验证框（鼠标点在 {x:.0f},{y:.0f}）。")
-                return True
-            except Exception as e:
-                log(f"鼠标点验证框失败：{e}")
-                return False
+        if try_click_turnstile_once(page):
+            log(f"验证框等了 {waited} 秒才出现，已点。")
+            return True
         time.sleep(2)
     log("等了 30 秒，页面上还是没出现 Turnstile 的 iframe，点不了验证框。")
     return False
@@ -244,6 +249,9 @@ def main() -> int:
                     break
                 if waited in (10, 25, 55):
                     log(f"还在等验证通过……已等 {waited + 5} 秒，当前还在登录页。")
+                if waited in (30, 60):
+                    log(f"等了 {waited + 5} 秒还没过，补点一次验证框。")
+                    try_click_turnstile_once(page)
             if not logged_in:
                 text = page_text(page)
             # Turnstile 验证框在 iframe 里，body 文字里可能看不到它，
@@ -309,6 +317,9 @@ def main() -> int:
                 return 1
             if waited in (25, 55):
                 log(f"签到后还在等验证……已等 {waited + 5} 秒。")
+            if waited in (30, 60):
+                log(f"签到后等了 {waited + 5} 秒还没过，补点一次验证框。")
+                try_click_turnstile_once(page)
         log("点了签到，等了 90 秒还是没看到“已到账”，也没看到验证失败。")
         log(f"页面可见文字（前 500 字）：{text[:500]!r}")
         shot(page, "mambo_signin_debug.png")
