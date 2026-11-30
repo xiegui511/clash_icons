@@ -133,6 +133,38 @@ def load_cookies(context, raw: str) -> int:
         return 0
 
 
+def click_turnstile(page) -> bool:
+    """点一下 Turnstile 验证框（“Verify you are human”那个勾）。
+    验证框在 iframe 里，主页面上点不到，要进 frame 里点；
+    点完它才会开始 Verifying，点完要多等一会儿才能过。"""
+    selectors = [
+        "iframe[src*='challenges.cloudflare.com']",
+        "iframe[src*='turnstile']",
+        "iframe[title*='Cloudflare']",
+        "iframe[title*='challenge']",
+    ]
+    for sel in selectors:
+        try:
+            frame = page.frame_locator(sel).first
+            for loc in (
+                frame.get_by_text("Verify you are human"),
+                frame.locator("input[type='checkbox']"),
+                frame.locator("label"),
+                frame.locator("div").first,
+            ):
+                try:
+                    loc.wait_for(state="visible", timeout=5000)
+                    loc.click(timeout=5000)
+                    log(f"已点 Turnstile 验证框（{sel}）。")
+                    return True
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    log("没找到能点的 Turnstile 验证框，继续等它自己转。")
+    return False
+
+
 def main() -> int:
     user = os.environ.get("MAMBO_USER", "人工智能").strip()
     password = os.environ.get("MAMBO_PASS", "").strip()
@@ -187,6 +219,7 @@ def main() -> int:
                     page.locator('button:has-text("登录")').first.click()
                 time.sleep(3)
                 log(f"点完登录，当前地址：{page.url}")
+                click_turnstile(page)
             except Exception as e:
                 log(f"登录填表/点登录失败：{e}")
                 shot(page, "mambo_login_debug.png")
@@ -250,6 +283,8 @@ def main() -> int:
             log(f"点签到失败：{e}")
             shot(page, "mambo_signin_debug.png")
             return 1
+        time.sleep(3)
+        click_turnstile(page)
 
         # 点完签到还会再出一次验证，等一等再看结果；
         # 验证能过但要等久些，这次最多等 90 秒。
