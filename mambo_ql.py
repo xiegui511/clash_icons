@@ -191,8 +191,23 @@ def main() -> int:
                 log(f"登录填表/点登录失败：{e}")
                 shot(page, "mambo_login_debug.png")
                 return 1
-            time.sleep(8)
-            text = page_text(page)
+            # 验证能过，但要等久些：点完登录后最多等 90 秒，
+            # 每 5 秒看一次有没有跳出登录页、是不是验证失败。
+            logged_in = False
+            for waited in range(0, 90, 5):
+                time.sleep(5)
+                text = page_text(page)
+                if "验证失败" in text or "Turnstile验证失败" in text:
+                    log("登录验证失败，本次退出。")
+                    shot(page, "mambo_turnstile.png")
+                    return 1
+                if "/login" not in page.url:
+                    logged_in = True
+                    break
+                if waited in (10, 25, 55):
+                    log(f"还在等验证通过……已等 {waited + 5} 秒，当前还在登录页。")
+            if not logged_in:
+                text = page_text(page)
             # Turnstile 验证框在 iframe 里，body 文字里可能看不到它，
             # 所以单独数一下页面里的 frame，看有没有验证框。
             try:
@@ -201,7 +216,7 @@ def main() -> int:
             except Exception as e:
                 log(f"读 frame 失败：{e}")
             log(f"点完登录后的页面文字（前 500 字）：{text[:500]!r}")
-            if "验证失败" in text or "Turnstile" in text or "请验证您是真人" in text:
+            if "验证失败" in text:
                 log("登录后弹出 Cloudflare Turnstile 验证，且验证失败，本次退出。")
                 shot(page, "mambo_turnstile.png")
                 return 1
@@ -236,8 +251,9 @@ def main() -> int:
             shot(page, "mambo_signin_debug.png")
             return 1
 
-        # 点完签到还会再出一次验证，等一等再看结果
-        for _ in range(6):
+        # 点完签到还会再出一次验证，等一等再看结果；
+        # 验证能过但要等久些，这次最多等 90 秒。
+        for waited in range(0, 90, 5):
             time.sleep(5)
             text = page_text(page)
             if "已到账" in text:
@@ -247,11 +263,13 @@ def main() -> int:
                         log(f"奖励行：{line.strip()}")
                 shot(page, "mambo_success.png")
                 return 0
-            if "验证失败" in text or "Turnstile" in text or "请验证您是真人" in text:
+            if "验证失败" in text or "Turnstile验证失败" in text:
                 log("点完签到弹出验证，且验证失败，本次没签成，退出。")
                 shot(page, "mambo_turnstile.png")
                 return 1
-        log("点了签到，等了 30 秒还是没看到“已到账”，也没看到验证失败。")
+            if waited in (25, 55):
+                log(f"签到后还在等验证……已等 {waited + 5} 秒。")
+        log("点了签到，等了 90 秒还是没看到“已到账”，也没看到验证失败。")
         log(f"页面可见文字（前 500 字）：{text[:500]!r}")
         shot(page, "mambo_signin_debug.png")
         return 1
