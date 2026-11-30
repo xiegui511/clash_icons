@@ -124,7 +124,14 @@ def main() -> int:
                 inputs.nth(0).fill(user)
                 inputs.nth(1).fill(password)
                 log("已填用户名和密码，点登录。")
-                page.get_by_text("登录", exact=True).first.click()
+                # 注意：页面上“登录”两个字不止一处（标题也是“登录”），
+                # 按文字找的第一个可能是标题，点了没反应；必须点真正的按钮。
+                try:
+                    page.get_by_role("button", name="登录").first.click()
+                except Exception:
+                    page.locator('button:has-text("登录")').first.click()
+                time.sleep(3)
+                log(f"点完登录，当前地址：{page.url}")
             except Exception as e:
                 log(f"登录填表/点登录失败：{e}")
                 shot(page, "mambo_login_debug.png")
