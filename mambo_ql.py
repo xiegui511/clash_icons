@@ -99,7 +99,12 @@ def main() -> int:
         page = context.new_page()
         page.on("dialog", lambda d: d.accept())
 
-        page.goto(DASHBOARD_URL)
+        try:
+            page.goto(DASHBOARD_URL, wait_until="domcontentloaded", timeout=60000)
+        except Exception as e:
+            # 这个站经常 load 事件一直不结束（Cloudflare 在后面拖着），
+            # 超时不等于没打开，先看页面上实际有什么再判断。
+            log(f"打开仪表盘超时（60 秒，等的是 domcontentloaded）：{e}")
         time.sleep(5)
         text = page_text(page)
         if "访问已被拒绝" in text or "Cloudflare network traffic" in text:
@@ -138,10 +143,11 @@ def main() -> int:
 
         # 已经在仪表盘：先看今天签过没有
         try:
-            page.goto(DASHBOARD_URL)
+            page.goto(DASHBOARD_URL, wait_until="domcontentloaded", timeout=60000)
             time.sleep(5)
         except Exception as e:
-            log(f"回仪表盘失败：{e}")
+            log(f"回仪表盘超时，继续看当时页面：{e}")
+            time.sleep(3)
         text = page_text(page)
         if "已到账" in text:
             log("今天已经签过了（页面显示“已到账”），什么都不做，退出。")
